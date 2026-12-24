@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sky Stack</title>
+  <style>
+    @font-face {
+      font-family: "Bowlby One";
+      src: url("https://cdn.jsdelivr.net/npm/@fontsource/bowlby-one@5/files/bowlby-one-latin-400-normal.woff2") format("woff2");
+    }
+    :root { --ink: #2b1b3d; --text: "Trebuchet MS", Arial, sans-serif; }
+    body {
+      margin: 0; overflow: hidden; text-align: center; color: var(--ink); background: #b9d9f2;
+      font-family: "Bowlby One", var(--text); transition: color 1s;
+      touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer;
+    }
+    body.dark { color: #fff; }
+    canvas { display: block; position: relative; }
+
+    /* One sky for every stage. We only change the opacity. */
+    .sky { position: fixed; inset: 0; opacity: 0; transition: opacity 1.5s; }
+    .sky.show { opacity: 1; }
+    #sky0 { background: linear-gradient(#a9cdf0, #fbe3c8); }
+    #sky1 { background: linear-gradient(#8f7fc4, #f49a8a 55%, #ffd28a); }
+    #sky2 { background: linear-gradient(#141b47, #3d4a94); }
+    #sky3 { background: linear-gradient(#0a0618, #3a1758 70%, #6b2a74); }
+    #stars { position: fixed; left: 0; top: 0; width: 2px; height: 2px; border-radius: 50%; opacity: 0; transition: opacity 1.5s; }
+    #stars.show { opacity: 1; }
+
+    #hud { position: fixed; inset: 5vh 16px auto; pointer-events: none; }
+    #big { font-size: clamp(48px, 12vmin, 92px); line-height: 1.1; }
+    #small { font: 700 18px/1.5 var(--text); white-space: pre-line; }
+
+    button {
+      padding: 10px 16px; cursor: pointer; font: 700 15px var(--text); color: var(--ink);
+      background: rgb(255 255 255 / 0.75); border: 0; border-radius: 99px;
+    }
+    button:focus-visible { outline: 3px solid #ff8a3d; outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    #bar { position: fixed; inset: auto 12px 16px; display: flex; justify-content: center; gap: 8px; pointer-events: none; }
+    #bar button { pointer-events: auto; }
+    #toast {
+      position: fixed; left: 50%; bottom: 76px; width: max-content; max-width: 86vw; padding: 12px 20px;
+      font: 700 16px/1.4 var(--text); color: #fff; background: var(--ink); border-radius: 14px;
+      opacity: 0; transform: translate(-50%, 20px); transition: opacity 0.25s, transform 0.25s; pointer-events: none;
+    }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    /* Collection: colors and achievements */
+    #panel {
+      position: fixed; inset: 0; margin: auto; width: min(420px, 90vw); height: fit-content; max-height: 88vh;
+      overflow: auto; box-sizing: border-box; padding: 24px; text-align: left; cursor: default;
+      color: var(--ink); background: #fffaf2; border-radius: 20px; font: 16px/1.4 var(--text); touch-action: pan-y;
+    }
+    #panel h2 { margin: 0 0 10px; font: 400 22px "Bowlby One", var(--text); }
+    #skins { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 22px; }
+    #skins button { padding: 8px 2px; border-radius: 12px; background: #f1e8dc; font-size: 13px; }
+    #skins button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+    #skins button:disabled { cursor: default; color: #75697f; }
+    #skins button:disabled .colors { opacity: 0.3; }
+    .colors { display: block; width: 34px; margin: 0 auto 6px; border-radius: 4px; overflow: hidden; }
+    .colors i { display: block; height: 8px; }
+    #goals { list-style: none; margin: 0 0 20px; padding: 0; }
+    #goals li { display: flex; gap: 10px; padding: 5px 0; color: #75697f; }
+    #goals li.done { color: var(--ink); font-weight: 700; }
+    #close { background: #ffc93c; }
+    @media (prefers-reduced-motion: reduce) { .sky, #stars, #toast { transition: none; } }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div class="sky show" id="sky0"></div>
+  <div class="sky" id="sky1"></div>
+  <div class="sky" id="sky2"></div>
+  <div class="sky" id="sky3"></div>
+  <div id="stars"></div>
+
+  <div id="hud">
+    <div id="big">Sky Stack</div>
+    <div id="small">Tap or press Space to drop the block</div>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="bar">
+    <button id="copy" hidden>Copy score</button>
+    <button id="open">Collection</button>
+    <button id="sound">Sound: on</button>
+  </div>
+  <div id="panel" hidden>
+    <h2>Tower colors</h2>
+    <div id="skins"></div>
+    <h2>Achievements</h2>
+    <ul id="goals"></ul>
+    <button id="close">Close</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    // ---------- Settings: change these numbers and see what happens ----------
+    const BLOCK_HEIGHT = 0.6;
+    const START_SIZE = 3;
+    const START_SPEED = 4;
+    const MAX_SPEED = 9;
+    const PERFECT = 0.14;     // how close is "perfect"
+    const MOVE_LIMIT = 4.3;
+    const GOLD_EVERY = 8;     // a golden block every 8 floors
+    const STAGE_EVERY = 10;   // a new sky every 10 floors
+    const GAME_URL = "https://yosef-kh-saleh.itch.io/sky-stack"; // used by "Copy score"
+
+    const STAGES = ["Morning", "Sunset", "Night", "Space"];
+
+    // Every skin gives a color (hue, saturation, lightness) for a floor. "need" = best score to open it.
+    const SKINS = [
+      { name: "Rainbow", need: 0,  color: (n) => [(20 + n * 9) % 360, 0.7, 0.58] },
+      { name: "Candy",   need: 10, color: (n) => [[340, 45, 165][n % 3], 0.8, 0.76] },
+      { name: "Ocean",   need: 20, color: (n) => [205 + Math.sin(n * 0.4) * 28, 0.75, 0.5] },
+      { name: "Lava",    need: 30, color: (n) => [22 + Math.sin(n * 0.5) * 20, 0.95, 0.5] },
+      { name: "Neon",    need: 40, color: (n) => [n % 2 ? 180 : 310, 1, 0.55] },
+    ];
+
+    const GOALS = [
+      { id: "ten",    name: "Builder",      text: "Reach 10 floors",               test: () => score >= 10 },
+      { id: "combo",  name: "On fire",      text: "Get 5 Perfects in a row",       test: () => combo >= 5 },
+      { id: "gold",   name: "Golden touch", text: "Get a Perfect on a golden block", test: () => goldPerfect },
+      { id: "night",  name: "Night owl",    text: "Reach the night (20 floors)",   test: () => score >= 20 },
+      { id: "space",  name: "Astronaut",    text: "Reach space (30 floors)",       test: () => score >= 30 },
+      { id: "legend", name: "Sky legend",   text: "Reach 50 floors",               test: () => score >= 50 },
+    ];
+
+    // ---------- Save: everything in one object ----------
+    let save = { best: 0, skin: 0, done: [], sound: true };
+    try {
+      save.best = Number(localStorage.getItem("sky-stack-best")) || 0; // from the first version
+      save = { ...save, ...JSON.parse(localStorage.getItem("sky-stack-save")) };
+    } catch {}
+    function saveGame() {
+      try { localStorage.setItem("sky-stack-save", JSON.stringify(save)); } catch {}
+    }
+
+    const lessMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const ui = (id) => document.getElementById(id);
+
+    // ---------- Scene ----------
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // alpha: we see the CSS sky
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.body.insertBefore(renderer.domElement, ui("hud"));
+
+    scene.add(new THREE.HemisphereLight("#ffffff", "#c9a7d8", 2));
+    const sun = new THREE.DirectionalLight("#fff3dd", 2.2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 40 });
+    scene.add(sun, sun.target);
+
+    // ---------- Game state ----------
+    let state = "menu"; // "menu", "playing" or "over"
+    let tower = [];     // blocks that are placed
+    let falling = [];   // cut pieces that fall down
+    let rings = [];     // white effect after a perfect drop
+    let sparks = [];    // small colored pieces
+    let moving = null;  // the block that moves now
+    let axis = "x";     // the block moves on x, then z, then x...
+    let moveDirection = 1;
+    let score = 0;
+    let combo = 0;
+    let goldPerfect = false;
+    let recordBroken = false;
+    let overTime = 0;
+    let view = 5;       // how much we see (bigger = farther)
+    const look = new THREE.Vector3(); // the point the camera looks at
+
+    // ---------- Sound: made with code, no audio files ----------
+    let audio = null;
+    function playNote(frequency, length = 0.18, type = "triangle", wait = 0) {
+      if (!save.sound) return;
+      audio ??= new AudioContext();
+      const start = audio.currentTime + wait;
+      const note = audio.createOscillator();
+      const volume = audio.createGain();
+      note.type = type;
+      note.frequency.value = frequency;
+      volume.gain.setValueAtTime(0.2, start);
+      volume.gain.exponentialRampToValueAtTime(0.001, start + length);
+      note.connect(volume).connect(audio.destination);
+      note.start(start);
+      note.stop(start + length);
+    }
+    const playWin = () => [523, 659, 784, 1047].forEach((f, i) => playNote(f, 0.3, "triangle", i * 0.09));
+
+    // ---------- Small messages (one after the other) ----------
+    const toasts = [];
+    let toastBusy = false;
+    function showToast(text) {
+      if (text) toasts.push(text);
+      if (toastBusy || toasts.length === 0) return;
+      toastBusy = true;
+      ui("toast").textContent = toasts.shift();
+      ui("toast").classList.add("show");
+      setTimeout(() => ui("toast").classList.remove("show"), 2000);
+      setTimeout(() => { toastBusy = false; showToast(); }, 2300);
+    }
+
+    // ---------- Blocks ----------
+    const boxShape = new THREE.BoxGeometry(1, 1, 1);
+
+    function setBlockColor(block) {
+      const { level, gold } = block.userData;
+      const [h, s, l] = gold ? [45, 1, 0.55] : SKINS[save.skin].color(level);
+      block.material.color.setHSL(h / 360, s, l);
+      block.material.emissive.set(gold ? "#7a4a00" : "#000000"); // gold shines a little
+    }
+
+    function makeBlock(width, depth, x, y, z, level, height = BLOCK_HEIGHT) {
+      const block = new THREE.Mesh(boxShape, new THREE.MeshStandardMaterial({ roughness: 0.6 }));
+      block.userData = { level, gold: level > 0 && level % GOLD_EVERY === 0 };
+      setBlockColor(block);
+      block.scale.set(width, height, depth);
+      block.position.set(x, y, z);
+      block.castShadow = true;
+      block.receiveShadow = true;
+      scene.add(block);
+      return block;
+    }
+
+    const topBlock = () => tower[tower.length - 1];
+
+    function addMovingBlock() {
+      const top = topBlock();
+      const level = tower.length;
+      axis = level % 2 === 1 ? "x" : "z";
+      moving = makeBlock(top.scale.x, top.scale.z, top.position.x, level * BLOCK_HEIGHT, top.position.z, level);
+      moving.position[axis] -= MOVE_LIMIT;
+      moveDirection = 1;
+    }
+
+    // The best score line: 4 thin bars around the tower
+    const bestLine = new THREE.Group();
+    const lineMaterial = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    for (const [x, z, w, d] of [[0, 2.3, 4.7, 0.09], [0, -2.3, 4.7, 0.09], [2.3, 0, 0.09, 4.7], [-2.3, 0, 0.09, 4.7]]) {
+      const bar = new THREE.Mesh(boxShape, lineMaterial);
+      bar.scale.set(w, 0.09, d);
+      bar.position.set(x, 0, z);
+      bestLine.add(bar);
+    }
+    scene.add(bestLine);
+
+    function resetTower() {
+      [...tower, ...falling, ...rings, ...sparks, moving].forEach((thing) => thing && scene.remove(thing));
+      tower = [];
+      falling = [];
+      rings = [];
+      sparks = [];
+      moving = null;
+      // The first block is very tall. Its top is at the same height as a normal block.
+      const tall = 12;
+      tower.push(makeBlock(START_SIZE, START_SIZE, 0, BLOCK_HEIGHT / 2 - tall / 2, 0, 0, tall));
+      bestLine.position.y = save.best * BLOCK_HEIGHT + BLOCK_HEIGHT / 2;
+      bestLine.visible = save.best > 0;
+    }
+
+    // ---------- Stages ----------
+    const stageOf = (floors) => Math.min(Math.floor(floors / STAGE_EVERY), STAGES.length - 1);
+    function showStage(stage) {
+      STAGES.forEach((_, i) => ui("sky" + i).classList.toggle("show", i <= stage));
+      ui("stars").classList.toggle("show", stage >= 2);
+      document.body.classList.toggle("dark", stage >= 2);
+    }
+    function makeStars() { // one tiny dot with many shadows = many stars
+      const area = Math.max(window.innerWidth, window.innerHeight);
+      ui("stars").style.boxShadow = Array.from({ length: 110 }, () =>
+        `${Math.random() * area | 0}px ${Math.random() * area | 0}px 0 ${Math.random() | 0}px rgb(255 255 255 / ${0.3 + Math.random() * 0.7})`
+      ).join(",");
+    }
+
+    function startGame() {
+      resetTower();
+      score = 0;
+      combo = 0;
+      goldPerfect = false;
+      recordBroken = false;
+      state = "playing";
+      showStage(0);
+      ui("big").textContent = "0";
+      ui("small").textContent = save.best > 0 ? "Best " + save.best : "";
+      ui("open").hidden = true;
+      ui("copy").hidden = true;
+      addMovingBlock();
+    }
+
+    // ---------- The main idea: drop and cut ----------
+    function dropBlock() {
+      const top = topBlock();
+      const size = moving.scale[axis];
+      const difference = moving.position[axis] - top.position[axis];
+      const overlap = size - Math.abs(difference); // the part that is above the tower
+      const messages = [];
+
+      if (overlap <= 0) { endGame(); return; }
+
+      if (Math.abs(difference) < PERFECT) {
+        // Perfect: no cut
+        combo++;
+        moving.position[axis] = top.position[axis];
+        if (moving.userData.gold) {
+          goldPerfect = true;
+          moving.scale.x = START_SIZE; // big reward: full size again
+          moving.scale.z = START_SIZE;
+          messages.push("Golden! Full size again");
+          addSparks(40, ["#ffd23f", "#fff3b0", "#ff9f1c"]);
+          playWin();
+        } else {
+          if (combo >= 3) moving.scale[axis] = Math.min(size + 0.2, START_SIZE);
+          messages.push(combo > 1 ? "Perfect x" + combo : "Perfect");
+          addSparks(4 + Math.min(combo, 10) * 3); // more combo = more pieces
+          playNote(440 * 2 ** (Math.min(combo, 12) / 12), 0.35);
+        }
+        addRing(moving);
+        navigator.vibrate?.(Math.min(10 + combo * 5, 50));
+      } else {
+        // Cut the block and drop the extra piece
+        combo = 0;
+        const side = Math.sign(difference);
+        const extra = Math.abs(difference);
+        moving.scale[axis] = overlap;
+        moving.position[axis] = top.position[axis] + difference / 2;
+
+        const piece = moving.clone(); // same color, same height
+        piece.scale[axis] = extra;
+        piece.position[axis] = top.position[axis] + side * (size / 2 + extra / 2);
+        addFalling(piece, side);
+        playNote(180, 0.12);
+      }
+
+      tower.push(moving);
+      score++;
+      ui("big").textContent = score;
+
+      // New stage?
+      if (stageOf(score) !== stageOf(score - 1)) {
+        showStage(stageOf(score));
+        messages.unshift(STAGES[stageOf(score)] + "!");
+      }
+      // New record?
+      if (save.best > 0 && !recordBroken && score > save.best) {
+        recordBroken = true;
+        bestLine.visible = false;
+        messages.unshift("New best!");
+        addSparks(60);
+        playWin();
+      }
+      checkGoals();
+      addMovingBlock();
+      if (moving.userData.gold) messages.unshift("Golden block! Make it Perfect");
+      ui("small").textContent = messages.slice(0, 2).join("\n");
+    }
+
+    function addFalling(piece, side) {
+      piece.userData = { speed: 0, side, axis };
+      scene.add(piece);
+      falling.push(piece);
+    }
+
+    function addRing(block) {
+      const ring = new THREE.Mesh(boxShape, new THREE.MeshBasicMaterial({ color: "white", transparent: true }));
+      ring.position.copy(block.position);
+      ring.position.y -= BLOCK_HEIGHT / 2;
+      ring.scale.set(block.scale.x, 0.02, block.scale.z);
+      scene.add(ring);
+      rings.push(ring);
+    }
+
+    function addSparks(count, colors = ["#ff5d73", "#ffd23f", "#3ddc97", "#4cc9f0", "#ffffff"]) {
+      if (lessMotion) return;
+      const { position, scale } = moving;
+      for (let i = 0; i < count; i++) {
+        const spark = new THREE.Mesh(boxShape, new THREE.MeshBasicMaterial({ color: colors[i % colors.length] }));
+        const angle = Math.random() * Math.PI * 2;
+        spark.position.set(position.x + Math.cos(angle) * scale.x / 2, position.y, position.z + Math.sin(angle) * scale.z / 2);
+        spark.userData = {
+          life: 0.6 + Math.random() * 0.5,
+          speed: new THREE.Vector3(Math.cos(angle) * 4, 4 + Math.random() * 5, Math.sin(angle) * 4),
+        };
+        scene.add(spark);
+        sparks.push(spark);
+      }
+    }
+
+    // ---------- Achievements ----------
+    function checkGoals() {
+      for (const goal of GOALS) {
+        if (save.done.includes(goal.id) || !goal.test()) continue;
+        save.done.push(goal.id);
+        saveGame();
+        showToast("Achievement: " + goal.name);
+      }
+    }
+
+    // ---------- End ----------
+    const floors = (n) => n + (n === 1 ? " more floor" : " more floors");
+
+    function endGame() {
+      state = "over";
+      overTime = 0;
+      addFalling(moving, Math.sign(moving.position[axis] - topBlock().position[axis]));
+      moving = null;
+      playNote(110, 0.5, "sawtooth");
+      navigator.vibrate?.(120);
+
+      const oldBest = save.best;
+      const toBeat = oldBest - score + 1; // floors you needed for a new record
+      let line = "Best " + oldBest;
+      if (score > oldBest) {
+        line = "New best!";
+        save.best = score;
+        saveGame();
+        SKINS.filter((skin) => skin.need > oldBest && skin.need <= score)
+          .forEach((skin) => showToast("New tower color: " + skin.name));
+      } else if (toBeat <= 5) {
+        line = "So close! Only " + floors(toBeat) + " to beat your best";
+      } else {
+        const next = SKINS.find((skin) => skin.need > save.best);
+        if (next && next.need - save.best <= 5) line += "\nReach " + next.need + " to get the " + next.name + " tower";
+      }
+      ui("small").textContent = line + "\nTap or press Space to play again";
+      ui("open").hidden = false;
+      ui("copy").hidden = score === 0;
+      ui("copy").textContent = "Copy score";
+    }
+
+    // ---------- Copy score ----------
+    async function copyScore() {
+      const text = `I built ${score} floors in Sky Stack. Can you beat me? ${GAME_URL}`;
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch { // some pages block the first way, so we try the old way
+        const box = document.createElement("textarea");
+        box.value = text;
+        document.body.append(box);
+        box.select();
+        copied = document.execCommand("copy");
+        box.remove();
+      }
+      ui("copy").textContent = copied ? "Copied" : "Could not copy";
+    }
+
+    // ---------- Collection ----------
+    function drawCollection() {
+      ui("skins").replaceChildren(...SKINS.map((skin, index) => {
+        const button = document.createElement("button");
+        const open = save.best >= skin.need;
+        const colors = document.createElement("span");
+        colors.className = "colors";
+        for (let n = 4; n > 0; n--) {
+          const [h, s, l] = skin.color(n);
+          const stripe = document.createElement("i");
+          stripe.style.background = `hsl(${h} ${s * 100}% ${l * 100}%)`;
+          colors.append(stripe);
+        }
+        button.append(colors, open ? skin.name : skin.need + " floors");
+        button.disabled = !open;
+        button.setAttribute("aria-pressed", index === save.skin);
+        button.addEventListener("click", () => {
+          save.skin = index;
+          saveGame();
+          tower.forEach(setBlockColor);
+          drawCollection();
+        });
+        return button;
+      }));
+      ui("goals").replaceChildren(...GOALS.map((goal) => {
+        const item = document.createElement("li");
+        const done = save.done.includes(goal.id);
+        item.className = done ? "done" : "";
+        item.textContent = (done ? "✓ " : "○ ") + goal.name + ": " + goal.text;
+        return item;
+      }));
+    }
+
+    // ---------- Controls: one action for everything ----------
+    function action() {
+      if (!ui("panel").hidden) return;
+      if (state === "playing") dropBlock();
+      else if (state === "menu" || overTime > 0.6) startGame(); // short wait, so you don't restart by mistake
+    }
+    window.addEventListener("pointerdown", (event) => {
+      if (!event.target.closest?.("button, #panel")) action();
+    });
+    window.addEventListener("keydown", (event) => {
+      if (event.code === "Escape") ui("panel").hidden = true;
+      if (event.code !== "Space" || event.target.closest?.("button")) return;
+      event.preventDefault();
+      if (!event.repeat) action();
+    });
+
+    function showSound() { ui("sound").textContent = "Sound: " + (save.sound ? "on" : "off"); }
+    ui("sound").addEventListener("click", () => { save.sound = !save.sound; saveGame(); showSound(); ui("sound").blur(); });
+    ui("copy").addEventListener("click", () => { copyScore(); ui("copy").blur(); });
+    ui("open").addEventListener("click", () => { drawCollection(); ui("panel").hidden = false; ui("close").focus(); });
+    ui("close").addEventListener("click", () => { ui("panel").hidden = true; ui("close").blur(); });
+    showSound();
+
+    // ---------- Update ----------
+    function update(delta) {
+      if (moving) {
+        const speed = Math.min(START_SPEED + score * 0.08, MAX_SPEED);
+        moving.position[axis] += speed * moveDirection * delta;
+        const distance = moving.position[axis] - topBlock().position[axis];
+        if (distance > MOVE_LIMIT) moveDirection = -1;
+        if (distance < -MOVE_LIMIT) moveDirection = 1;
+      }
+
+      for (const piece of falling) {
+        const data = piece.userData;
+        data.speed += 22 * delta; // gravity
+        piece.position.y -= data.speed * delta;
+        piece.position[data.axis] += data.side * 1.2 * delta;
+        if (data.axis === "x") piece.rotation.z -= data.side * 2 * delta;
+        else piece.rotation.x += data.side * 2 * delta;
+        if (data.speed > 40) scene.remove(piece);
+      }
+      falling = falling.filter((piece) => piece.userData.speed <= 40);
+
+      for (const ring of rings) {
+        ring.scale.x += 2.5 * delta;
+        ring.scale.z += 2.5 * delta;
+        ring.material.opacity -= 2 * delta;
+        if (ring.material.opacity <= 0) scene.remove(ring);
+      }
+      rings = rings.filter((ring) => ring.material.opacity > 0);
+
+      for (const spark of sparks) {
+        const data = spark.userData;
+        data.life -= delta;
+        data.speed.y -= 16 * delta;
+        spark.position.addScaledVector(data.speed, delta);
+        spark.scale.setScalar(Math.max(data.life, 0.01) * 0.22); // smaller and smaller
+        if (data.life <= 0) scene.remove(spark);
+      }
+      sparks = sparks.filter((spark) => spark.userData.life > 0);
+
+      if (state === "over") overTime += delta;
+      updateCamera(delta);
+    }
+
+    function updateCamera(delta) {
+      const aspect = window.innerWidth / window.innerHeight;
+      const height = tower.length * BLOCK_HEIGHT;
+      const top = topBlock().position;
+      let targetView = Math.max(5, 4.8 / aspect); // narrow phone screen: see more
+      let targetY = height;
+      if (state === "over") { // go back to show the full tower
+        targetView = Math.max(targetView, height * 0.65 + 2);
+        targetY = height / 2;
+      }
+      const smooth = 1 - Math.exp(-4 * delta);
+      view += (targetView - view) * smooth;
+      look.x += (top.x - look.x) * smooth;
+      look.y += (targetY - look.y) * smooth;
+      look.z += (top.z - look.z) * smooth;
+      bestLine.position.x = look.x;
+      bestLine.position.z = look.z;
+
+      camera.left = -view * aspect;
+      camera.right = view * aspect;
+      camera.top = view * 1.25;   // move the tower a little down, under the text
+      camera.bottom = -view * 0.75;
+      camera.position.set(look.x + 80, look.y + 68, look.z + 80);
+      camera.lookAt(look);
+      camera.updateProjectionMatrix();
+
+      sun.position.set(top.x + 4, height + 14, top.z + 7);
+      sun.target.position.set(top.x, height, top.z);
+    }
+
+    function resize() {
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      makeStars();
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    // ---------- Game loop ----------
+    resetTower();
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      update(Math.min(clock.getDelta(), 0.03));
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
