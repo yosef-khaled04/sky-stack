@@ -4,7 +4,7 @@ A small 3D game with only one button. Drop the blocks at the right time and buil
 
 **[Play the game on itch.io](https://yosef-kh-saleh.itch.io/sky-stack)**
 
-![Sky Stack cover](sky-stack-cover.png)
+![Sky Stack cover](images/sky-stack-cover.png)
 
 ## How to play
 
@@ -17,7 +17,7 @@ The part outside the tower is cut off, so the next block gets smaller. Drop a bl
 
 | Golden block | Night | Space |
 | --- | --- | --- |
-| ![Golden block](sky-stack-1-golden-block.png) | ![Night sky](sky-stack-3-night.png) | ![Full tower in space](sky-stack-4-space.png) |
+| | ![Golden block](images/sky-stack-1-golden-block.png) | ![Night sky](images/sky-stack-3-night.png) | ![Full tower in space](images/sky-stack-4-space.png) | |
 
 ## Features
 
